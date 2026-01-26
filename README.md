@@ -6,7 +6,7 @@ This water forcefield describes the potential energy surface of water with the n
 
 In this repository, the folder `training_workflow` contains the relevant scripts for training EANN model, including training ML-DFT model (DeePKS), transfer learning (TL), active learning (AL), and ensemble knowledge distillation (EKD). 
 The folder `final_PES` contains a MD simulation case with the final water model benchmarked in our paper. 
-The folder `MD_benchmarks` contains the cases for bulk-phase properties benchmarks.
+The folder `md_benchmarks` contains the cases for bulk-phase properties benchmarks.
 The folder `ccsdt_data` contains the CCSD(T)/CBS energy data of all dimers, trimers, tetramers, pentamers, and octamers used for the training/validation of the EANN model.
 
 ## Installation
