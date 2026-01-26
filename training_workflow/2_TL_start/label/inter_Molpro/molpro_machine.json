@@ -1,0 +1,39 @@
+ {
+       "api_version": "1.0",
+       "train" :[
+         {
+           "command": "molpro -n 4 -t 1 --ga-impl disk input.com",
+           "machine": {
+             "batch_type": "DpCloudServer",
+             "context_type": "DpCloudServerContext",
+             "local_root" : "./",
+            "remote_profile":{
+              "email": "",
+              "password": "",
+              "program_id":10000,
+                "input_data":{
+                    "api_version":2,
+                    "job_type": "container",
+                    "grouped":true,
+                    "job_name": "molpro_data",
+                    "disk_size": 500,
+                    "scass_type":"c4_m32_cpu",
+                    "platform": "ali",
+        "checkpoint_files":["00*/model.ckpt*","00*/checkpoint"],
+                   "checkpoint_time":15,
+                   "image_name":"registry.dp.tech/dptech/prod-12765/molpro:2021.3",
+                    "on_demand":0
+                }
+            }
+          },
+          "resources": {
+            "number_node": 3091123,
+            "local_root":"./",
+            "cpu_per_node": 4,
+            "gpu_per_node": 1,
+            "queue_name": "CPU",
+            "group_size": 1,
+        "source_list": ["/root/molpro.sh"]
+          }
+        }]
+}

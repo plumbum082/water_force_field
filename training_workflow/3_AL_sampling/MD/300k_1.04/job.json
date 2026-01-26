@@ -1,0 +1,11 @@
+{
+"job_name": "md_300k_1.04",
+"job_type": "container",
+"project_id": 10910,
+"machine_type": "1 * NVIDIA V100_16g",
+"platform": "ali",
+"image_name": "registry.dp.tech/dptech/dp/native/prod-12765/dmff-dev-ipi:md",
+"command": "bash sub.sh",
+"log_file": "tmp_log",
+"backward_files": []
+}

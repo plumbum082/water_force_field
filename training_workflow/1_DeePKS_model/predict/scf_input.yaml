@@ -1,0 +1,6 @@
+basis: augccpvdz
+dump_fields: [conv, e_tot, dm_eig, l_e_delta, f_tot, grad_vx, l_f_delta]
+mol_args: {incore_anyway: true}
+scf_args: {conv_check: false, conv_tol: 1e-06, conv_tol_grad: 0.03, diis_space: 20,
+  level_shift: 0.1}
+verbose: 1

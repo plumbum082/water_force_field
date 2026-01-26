@@ -1,0 +1,118 @@
+import torch
+import numpy as np
+import torch.distributed as dist
+
+def Optimize(fout, prop_ceff, nprop,
+             train_nele_b, test_nele_b, train_nele_c, test_nele_c,
+             init_f, final_f, start_lr, end_lr,
+             print_epoch, Epoch,
+             data_train_b, data_test_b,
+             data_train_c, data_test_c,
+             Prop_class, loss_fn, optim, scheduler, ema,
+             PES_Normal, device, PES_Lammps=None):
+
+    rank = dist.get_rank()
+    best_loss = 1e30 * torch.ones(1, device=device)
+
+    # Weights and control
+    w_bulk = 1.0
+    w_cluster = 1.0
+    train_bulk_every = 5  # how often to train on bulk data in each epoch
+
+    # Initialize iterators for bulk and cluster data
+    cluster_iter = iter(data_train_c)
+    bulk_iter = iter(data_train_b)
+
+    for iepoch in range(Epoch):
+        Prop_class.train()
+        lossprop = torch.zeros(nprop, device=device)
+
+        for ib, data_b in enumerate(data_train_b):
+            # ---- BULK TRAINING ----
+            abProp_b, cart_b, numatoms_b, species_b, atom_index_b, shifts_b = data_b
+            pred_b = Prop_class(cart_b, numatoms_b, species_b, atom_index_b, shifts_b)
+            loss_b = loss_fn(pred_b, abProp_b)
+            lossprop += loss_b.detach()
+            bulk_loss = torch.sum(loss_b * prop_ceff[0:nprop]) * w_bulk
+
+            # ---- CLUSTER TRAINING ----
+            if ib % train_bulk_every == 0:  # every N bulk batches, train on cluster data
+                try:
+                    data_c = next(cluster_iter)
+                    abProp_c, cart_c, numatoms_c, species_c, atom_index_c, shifts_c = data_c
+                    pred_c = Prop_class(cart_c, numatoms_c, species_c, atom_index_c, shifts_c)
+                    loss_c = loss_fn(pred_c, abProp_c)
+                    lossprop += loss_c.detach()
+                    cluster_loss = torch.sum(loss_c * prop_ceff[0:nprop]) * w_cluster
+                except StopIteration:
+                    cluster_iter = iter(data_train_c)
+
+            # ---- BACKWARD + OPTIMIZE ----
+            optim.zero_grad(set_to_none=True)
+
+            # Separate backprop for each loss
+            bulk_loss.backward()
+            optim.step()
+
+            # Recompute and apply gradients for cluster loss
+            cluster_loss.backward()
+            optim.step()
+
+            ema.update()
+
+        # ---- VALIDATION & TESTING ----
+        if iepoch % print_epoch == 0:
+            ema.apply_shadow()
+            Prop_class.eval()
+
+            # --- BULK TEST LOSS ---
+            loss_test_b = torch.zeros(nprop, device=device)
+            for data in data_test_b:
+                abProp, cart, numatoms, species, atom_index, shifts = data
+                loss = loss_fn(Prop_class(cart, numatoms, species, atom_index, shifts, create_graph=False), abProp)
+                loss_test_b += loss.detach()
+
+            # --- CLUSTER TEST LOSS ---
+            loss_test_c = torch.zeros(nprop, device=device)
+            for data in data_test_c:
+                abProp, cart, numatoms, species, atom_index, shifts = data
+                loss = loss_fn(Prop_class(cart, numatoms, species, atom_index, shifts, create_graph=False), abProp)
+                loss_test_c += loss.detach()
+
+            # ---- Reduce across processes ----
+            dist.all_reduce(lossprop, op=dist.ReduceOp.SUM)
+            dist.all_reduce(loss_test_b, op=dist.ReduceOp.SUM)
+            dist.all_reduce(loss_test_c, op=dist.ReduceOp.SUM)
+
+            # ---- Logging (rank 0) ----
+            if rank == 0:
+                train_err = torch.sqrt(lossprop.detach().cpu() / (train_nele_b + train_nele_c))
+                fout.write(f"Epoch= {iepoch:4d} lr={optim.param_groups[0]['lr']:.2e} train error: ")
+                fout.write(' '.join([f"{e:10.5f}" for e in train_err]))
+
+                test_err_b = torch.sqrt(loss_test_b.cpu() / test_nele_b)
+                test_err_c = torch.sqrt(loss_test_c.cpu() / test_nele_c)
+                fout.write(" test error (bulk):    " + ' '.join([f"{e:10.5f}" for e in test_err_b]))
+                fout.write(" test error (cluster): " + ' '.join([f"{e:10.5f}" for e in test_err_c]) + "\n")
+                fout.flush()
+
+            # Scheduler + Save best model
+            total_test_loss = torch.sum(loss_test_b) + torch.sum(loss_test_c)
+            scheduler.step(total_test_loss)
+            lr = optim.param_groups[0]['lr']
+            f_ceff = init_f + (final_f - init_f) * (lr - start_lr) / (end_lr - start_lr + 1e-8)
+            prop_ceff[1] = f_ceff
+
+            if loss_test_c[0] < best_loss[0]:
+                best_loss[0] = loss_test_c[0]
+                if rank == 0:
+                    state = {'eannparam': Prop_class.state_dict(), 'optimizer': optim.state_dict()}
+                    torch.save(state, "./EANN.pth")
+                    PES_Normal.jit_pes()
+                    if PES_Lammps:
+                        PES_Lammps.jit_pes()
+
+            ema.restore()
+
+            if lr == end_lr:
+                break
